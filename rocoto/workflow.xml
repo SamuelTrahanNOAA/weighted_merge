@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<!DOCTYPE workflow
+[
+<!ENTITY INSTALLDIR  "/scratch3/BMC/gsd-fv3-dev/role.rtgsd-fv3-dev/merge-hafs-and-gfs/use-copygb">
+<!ENTITY WORKDIR "/scratch3/BMC/gsd-fv3-dev/role.rtgsd-fv3-dev/MPAS_HFIP_2025/merged-input/work">
+<!ENTITY OUTDIR "/scratch3/BMC/gsd-fv3-dev/role.rtgsd-fv3-dev/MPAS_HFIP_2025/merged-input/out">
+<!ENTITY LOGDIR "/scratch3/BMC/gsd-fv3-dev/role.rtgsd-fv3-dev/MPAS_HFIP_2025/merged-input/log">
+<!ENTITY ACCOUNT "gsd-fv3-dev">
+
+<!ENTITY AWS_CLI_BINARY "/scratch3/BMC/gsd-fv3-dev/role.rtgsd-fv3-dev/aws/v2/current/bin/aws">
+<!ENTITY MPISERIAL_BINARY "/scratch3/BMC/gsd-fv3-dev/role.rtgsd-fv3-dev/merge-hafs-and-gfs/mpiserial/mpiserial">
+<!ENTITY WEIGHTED_COPYGB_ROOT "/scratch3/BMC/wrfruc/Samuel.Trahan/mpashfip/NCEPLIBS-grib_util/installed">
+
+<!ENTITY ATIME_ENVAR "<envar><name>ATIME</name><value><cyclestr>@Y-@m-@d_@H:00:00</cyclestr></value></envar>">
+
+<!ENTITY OUTDIR_ENVAR "<envar><name>OUTDIR</name><value><cyclestr>&OUTDIR;/@Y@m@d@H</cyclestr></value></envar>">
+<!ENTITY LOGDIR_ENVAR "<envar><name>LOGDIR</name><value><cyclestr>&LOGDIR;/@Y@m@d@H</cyclestr></value></envar>">
+<!ENTITY WORKDIR_ENVAR "<envar><name>WORKDIR</name><value><cyclestr>&WORKDIR;/@Y@m@d@H</cyclestr></value></envar>">
+<!ENTITY INSTALLDIR_ENVAR "<envar><name>INSTALLDIR</name><value>&INSTALLDIR;</value></envar>">
+
+<!ENTITY AWS_CLI_BINARY_ENVAR "<envar><name>AWS_CLI_BINARY</name><value>&AWS_CLI_BINARY;</value></envar>">
+<!ENTITY MPISERIAL_BINARY_ENVAR "<envar><name>MPISERIAL_BINARY</name><value>&MPISERIAL_BINARY;</value></envar>">
+<!ENTITY WEIGHTED_COPYGB_ROOT_ENVAR "<envar><name>WEIGHTED_COPYGB_ROOT</name><value>&WEIGHTED_COPYGB_ROOT;</value></envar>">
+
+<!ENTITY ENVARS "&ATIME_ENVAR; &OUTDIR_ENVAR; &LOGDIR_ENVAR; &WORKDIR_ENVAR; &INSTALLDIR_ENVAR; &AWS_CLI_BINARY_ENVAR; &MPISERIAL_BINARY_ENVAR; &WEIGHTED_COPYGB_ROOT_ENVAR;">
+]>
+
+<workflow realtime="T" scheduler="slurm" cyclethrottle="4" taskthrottle="8" cyclelifespan="2:23:30:00">
+
+  <log><cyclestr>&LOGDIR;/workflow.log</cyclestr></log>
+  <cycledef>202509100000 202512310000 24:00:00</cycledef>
+
+  <task name="make_directories" maxtries="3">
+    <command>set -x ; mkdir -p <cyclestr>&OUTDIR;/@Y@m@d@H</cyclestr> <cyclestr>&WORKDIR;/@Y@m@d@H</cyclestr> <cyclestr>&LOGDIR;/@Y@m@d@H</cyclestr> ; echo normal completion</command>
+    <account>&ACCOUNT;</account>
+    <queue>batch</queue>
+    <cores>1</cores>
+    <walltime>00:15:00</walltime>
+    <partition>u1-service</partition>
+    <join><cyclestr>&LOGDIR;/@Y@m@d@H/make_directories.log</cyclestr></join>
+    &ENVARS;
+    <dependency>
+      <timedep><cyclestr offset="00:05:00">@Y@m@d@H@M@S</cyclestr></timedep>
+    </dependency>
+  </task>
+
+  <metatask name="download">
+    <var name="datum">gfs_0p25 hfsa_grib storm_messages</var>
+    <task name="download_#datum#" maxtries="30">
+      <command>&INSTALLDIR;/jobs/download_#datum#.sh</command>
+      <queue>batch</queue>
+      <walltime>00:10:00</walltime>
+      <cores>1</cores>
+      <partition>u1-service</partition>
+      <account>&ACCOUNT;</account>
+      <join><cyclestr>&LOGDIR;/@Y@m@d@H/download_#datum#.log</cyclestr></join>
+      &ENVARS;
+      <dependency>
+        <and>
+          <timedep><cyclestr offset="4:45:00">@Y@m@d@H@M@S</cyclestr></timedep>
+          <taskdep task="make_directories"/>
+        </and>
+      </dependency>
+      <rewind>
+        <sh><cyclestr>rm -f "&OUTDIR;/@Y@m@d@H/ready"</cyclestr></sh>
+      </rewind>
+    </task>
+  </metatask>
+
+  <task name="choose_storm" maxtries="3">
+    <queue>batch</queue>
+    <walltime>00:05:00</walltime>
+    <cores>1</cores>
+    <account>&ACCOUNT;</account>
+    <join><cyclestr>&LOGDIR;/@Y@m@d@H/choose_storm.log</cyclestr></join>
+    &ENVARS;
+    <command>&INSTALLDIR;/jobs/choose_storm.sh</command>
+    <dependency>
+      <and>
+        <taskdep task="download_storm_messages"></taskdep>
+        <taskdep task="download_gfs_0p25"></taskdep>
+        <taskdep task="download_hfsa_grib"></taskdep>
+      </and>
+    </dependency>
+    <rewind>
+      <sh><cyclestr>rm -f "&OUTDIR;/@Y@m@d@H/ready"</cyclestr></sh>
+    </rewind>
+  </task>
+
+  <task name="regrid_hafs_gfs" maxtries="3">
+    <queue>batch</queue>
+    <walltime>00:10:00</walltime>
+    <nodes>6:ppn=8</nodes>
+    <memory>0</memory>
+    <account>&ACCOUNT;</account>
+    <join><cyclestr>&LOGDIR;/@Y@m@d@H/regrid_hafs_gfs.log</cyclestr></join>
+    &ENVARS;
+    <command>&INSTALLDIR;/jobs/regrid_hafs_gfs.sh</command>
+    <exclusive/>
+    <dependency>
+      <and>
+        <taskdep task="choose_storm"></taskdep>
+        <taskdep task="download_gfs_0p25"></taskdep>
+        <taskdep task="download_hfsa_grib"></taskdep>
+      </and>
+    </dependency>
+    <rewind>
+      <sh><cyclestr>rm -f "&OUTDIR;/@Y@m@d@H/ready"</cyclestr></sh>
+    </rewind>
+  </task>
+
+  <task name="netcdf" maxtries="3">
+    <queue>batch</queue>
+    <walltime>00:20:00</walltime>
+    <nodes>3:ppn=96</nodes>
+    <memory>0</memory>
+    <account>&ACCOUNT;</account>
+    <exclusive/>
+    <join><cyclestr>&LOGDIR;/@Y@m@d@H/netcdf.log</cyclestr></join>
+    &ENVARS;
+    <command>&INSTALLDIR;/jobs/convert_to_netcdf.sh</command>
+    <dependency>
+      <taskdep task="regrid_hafs_gfs"></taskdep>
+    </dependency>
+  </task>
+
+  <task name="ready" maxtries="3">
+    <queue>batch</queue>
+    <walltime>00:10:00</walltime>
+    <cores>1</cores>
+    <partition>u1-service</partition>
+    <account>&ACCOUNT;</account>
+    <join><cyclestr>&LOGDIR;/@Y@m@d@H/ready.log</cyclestr></join>
+    <command><cyclestr>date > "&OUTDIR;/@Y@m@d@H/ready"</cyclestr> ; echo normal completion </command>
+    <dependency>
+      <taskdep task="regrid_hafs_gfs"></taskdep>
+    </dependency>
+  </task>
+
+  <task name="scrub_work" maxtries="3">
+    <queue>batch</queue>
+    <walltime>00:10:00</walltime>
+    <cores>1</cores>
+    <partition>u1-service</partition>
+    <account>&ACCOUNT;</account>
+    <join><cyclestr>&LOGDIR;/@Y@m@d@H/scrub_work.log</cyclestr></join>
+    <command><cyclestr>set -xue ; rm -rf "&WORKDIR;/@Y@m@d@H"</cyclestr> ; echo normal completion </command>
+    <dependency>
+      <and>
+        <taskdep task="ready"></taskdep>
+        <taskdep task="netcdf"></taskdep>
+      </and>
+    </dependency>
+  </task>
+
+</workflow>
